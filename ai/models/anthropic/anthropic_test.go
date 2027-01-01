@@ -652,6 +652,40 @@ func TestReplayedToolCallWithoutArguments(t *testing.T) {
 	}
 }
 
+func TestExtraBodyKeepsReplayedToolArguments(t *testing.T) {
+	const args = `{"big":12345678901234567890,"id":9007199254740993}`
+	var body struct {
+		Extra    string `json:"extra"`
+		Messages []struct {
+			Content []struct {
+				Input json.RawMessage `json:"input"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{}}`))
+	})
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{
+		ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "find", ToolCallID: "call", Args: []byte(args)},
+		}},
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.ToolReturnPart{ToolName: "find", ToolCallID: "call", Content: "found"},
+		}},
+	}, ai.ModelRequestParams{
+		AllowText: true,
+		Settings:  ai.ModelSettings{ExtraBody: map[string]any{"extra": "x"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(body.Messages[0].Content[0].Input); got != args || body.Extra != "x" {
+		t.Errorf("input = %s with extra %q, want %s with x", got, body.Extra, args)
+	}
+}
+
 func TestNativeDeferredToolRendering(t *testing.T) {
 	var gotBody map[string]any
 	var gotBeta string
