@@ -1124,6 +1124,7 @@ func requestsOutputBeta(headers map[string]string) bool {
 func anthropicSupportsForcedToolChoice(modelName string) bool {
 	for _, prefix := range []string{
 		"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2", "claude-opus-5-5",
+		"claude-sonnet-5-5", "claude-sonnet-5-6",
 	} {
 		if strings.HasPrefix(modelName, prefix) {
 			return false
@@ -1139,7 +1140,7 @@ func anthropicBindsThinkingBlocks(modelName string) bool {
 	}
 	for _, prefix := range []string{
 		"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-5",
-		"claude-haiku-5-5",
+		"claude-sonnet-5-6", "claude-haiku-5-5",
 	} {
 		if strings.HasPrefix(modelName, prefix) {
 			return true
@@ -1151,7 +1152,8 @@ func anthropicBindsThinkingBlocks(modelName string) bool {
 func supportsRequestScopedSystemPrompts(modelName string) bool {
 	modelName = strings.ToLower(modelName)
 	for _, prefix := range []string{
-		"claude-fable-5", "claude-mythos-5", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+		"claude-fable-5", "claude-mythos-5", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5-5",
+		"claude-sonnet-5-6", "claude-haiku-5-5",
 	} {
 		if strings.Contains(modelName, prefix) {
 			return true
@@ -1942,7 +1944,7 @@ func convertMessage(
 func convertRequest(
 	ctx context.Context, m ai.ModelRequest, deferredNames map[string]struct{}, requestScoped bool,
 ) ([]messageParam, error) {
-	var blocks, scoped []contentBlock
+	var blocks, additions, scoped []contentBlock
 	searchReveals := make(map[string]struct{})
 	for _, part := range m.Parts {
 		switch p := part.(type) {
@@ -2000,7 +2002,7 @@ func convertRequest(
 				if _, fromSearch := searchReveals[name]; fromSearch {
 					continue
 				}
-				blocks = append(blocks, contentBlock{
+				additions = append(additions, contentBlock{
 					Type: "tool_addition", Tool: &toolReferenceParam{Type: "tool_reference", Name: name},
 				})
 			}
@@ -2015,14 +2017,17 @@ func convertRequest(
 			return nil, fmt.Errorf("anthropic: unknown request part type %T", part)
 		}
 	}
-	if len(scoped) == 0 {
-		return []messageParam{{Role: "user", Content: blocks}}, nil
+	var messages []messageParam
+	if len(blocks) > 0 || len(additions)+len(scoped) == 0 {
+		messages = append(messages, messageParam{Role: "user", Content: blocks})
 	}
-	system := messageParam{Role: "system", Content: scoped, ClearAt: "next_user_message"}
-	if len(blocks) == 0 {
-		return []messageParam{system}, nil
+	if len(additions) > 0 {
+		messages = append(messages, messageParam{Role: "system", Content: additions})
 	}
-	return []messageParam{{Role: "user", Content: blocks}, system}, nil
+	if len(scoped) > 0 {
+		messages = append(messages, messageParam{Role: "system", Content: scoped, ClearAt: "next_user_message"})
+	}
+	return messages, nil
 }
 
 func anthropicToolSearchResult(

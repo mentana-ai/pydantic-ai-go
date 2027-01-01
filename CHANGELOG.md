@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Fixed
 
+- Anthropic `tool_addition` blocks go in a `system` message after the tool results, where the API documents them, instead of in the user message.
+- `claude-sonnet-5-5` and `claude-sonnet-5-6` get `tool_choice: auto` in place of a forced tool choice, which they reject. `claude-sonnet-5-6` also gets the thinking-block and request-scoped system prompt handling of `claude-sonnet-5-5`.
 - Google streaming numbers function calls across the whole response, so parallel calls that Gemini 3.7 Flash sends one per chunk no longer fail with `duplicate tool call start for stream part "tool:0"` (#114).
 
 ## [0.8.0] - 2026-11-28

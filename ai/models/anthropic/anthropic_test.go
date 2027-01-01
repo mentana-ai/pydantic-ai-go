@@ -687,8 +687,15 @@ func TestNativeDeferredToolRendering(t *testing.T) {
 	if reference["type"] != "tool_reference" || reference["tool_name"] != "first" {
 		t.Fatalf("unexpected search tool reference: %+v", reference)
 	}
-	loaderResult := wireMessages[3].(map[string]any)["content"].([]any)
-	addition := loaderResult[1].(map[string]any)
+	if loaderResult := wireMessages[3].(map[string]any); loaderResult["role"] != "user" ||
+		len(loaderResult["content"].([]any)) != 1 {
+		t.Fatalf("unexpected loader result: %+v", loaderResult)
+	}
+	additions := wireMessages[4].(map[string]any)
+	if additions["role"] != "system" || additions["clear_at"] != nil || len(additions["content"].([]any)) != 1 {
+		t.Fatalf("unexpected tool additions: %+v", additions)
+	}
+	addition := additions["content"].([]any)[0].(map[string]any)
 	toolReference := addition["tool"].(map[string]any)
 	if addition["type"] != "tool_addition" || toolReference["type"] != "tool_reference" ||
 		toolReference["name"] != "second" {
@@ -805,6 +812,8 @@ func TestOutputToolChoice(t *testing.T) {
 		{name: "extended thinking", model: "claude", thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelEnabled}, want: "auto"},
 		{name: "Fable 5.1", model: "claude-fable-5-1", thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelEnabled}, want: "auto"},
 		{name: "Opus 5.5", model: "claude-opus-5-5", want: "auto"},
+		{name: "Sonnet 5.5", model: "claude-sonnet-5-5", want: "auto"},
+		{name: "Sonnet 5.6", model: "claude-sonnet-5-6", want: "auto"},
 		{name: "Fable 5.2", model: "claude-fable-5-2", want: "auto"},
 		{name: "Mythos 5.2", model: "claude-mythos-5-2", want: "auto"},
 	} {
@@ -2267,7 +2276,7 @@ func TestAnthropicContainerUploadsAndRecovery(t *testing.T) {
 }
 
 func TestAnthropicStaleThinkingRecoveryPersists(t *testing.T) {
-	for _, modelName := range []string{"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5"} {
+	for _, modelName := range []string{"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-6"} {
 		t.Run(modelName, func(t *testing.T) {
 			calls := 0
 			var bodies []map[string]any
