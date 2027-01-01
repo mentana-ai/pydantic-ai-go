@@ -619,6 +619,39 @@ func TestRequestToolUseRoundTrip(t *testing.T) {
 	}
 }
 
+func TestReplayedToolCallWithoutArguments(t *testing.T) {
+	var body struct {
+		Messages []struct {
+			Content []struct {
+				Input json.RawMessage `json:"input"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{}}`))
+	})
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{
+		ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "now", ToolCallID: "null", Args: []byte(`null`)},
+			ai.ToolCallPart{ToolName: "now", ToolCallID: "empty"},
+		}},
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.ToolReturnPart{ToolName: "now", ToolCallID: "null", Content: "noon"},
+			ai.ToolReturnPart{ToolName: "now", ToolCallID: "empty", Content: "noon"},
+		}},
+	}, ai.ModelRequestParams{AllowText: true}); err != nil {
+		t.Fatal(err)
+	}
+	for i, block := range body.Messages[0].Content {
+		if string(block.Input) != "{}" {
+			t.Errorf("input of call %d = %q, want {}", i, block.Input)
+		}
+	}
+}
+
 func TestNativeDeferredToolRendering(t *testing.T) {
 	var gotBody map[string]any
 	var gotBeta string

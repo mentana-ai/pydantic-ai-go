@@ -2111,7 +2111,11 @@ func convertResponse(
 				blocks = append(blocks, contentBlock{Type: "text", Text: "<thinking>\n" + p.Content + "\n</thinking>"})
 			}
 		case ai.ToolCallPart:
-			blocks = append(blocks, contentBlock{Type: "tool_use", ID: p.ToolCallID, Name: p.ToolName, Input: p.Args})
+			input := p.Args
+			if len(input) == 0 || string(input) == "null" {
+				input = json.RawMessage(`{}`)
+			}
+			blocks = append(blocks, contentBlock{Type: "tool_use", ID: p.ToolCallID, Name: p.ToolName, Input: input})
 		case ai.NativeToolCallPart:
 			if p.ProviderName != "anthropic" {
 				continue
