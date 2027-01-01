@@ -1121,10 +1121,19 @@ func requestsOutputBeta(headers map[string]string) bool {
 	return false
 }
 
+func anthropicModelName(modelName string) string {
+	modelName = strings.ToLower(modelName)
+	if _, bedrockName, found := strings.Cut(modelName, "anthropic."); found {
+		return bedrockName
+	}
+	return modelName
+}
+
 func anthropicSupportsForcedToolChoice(modelName string) bool {
+	modelName = anthropicModelName(modelName)
 	for _, prefix := range []string{
 		"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2", "claude-opus-5-5",
-		"claude-sonnet-5-5", "claude-sonnet-5-6",
+		"claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6",
 	} {
 		if strings.HasPrefix(modelName, prefix) {
 			return false
@@ -1134,13 +1143,10 @@ func anthropicSupportsForcedToolChoice(modelName string) bool {
 }
 
 func anthropicBindsThinkingBlocks(modelName string) bool {
-	modelName = strings.ToLower(modelName)
-	if _, bedrockName, found := strings.Cut(modelName, "anthropic."); found {
-		modelName = bedrockName
-	}
+	modelName = anthropicModelName(modelName)
 	for _, prefix := range []string{
-		"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-sonnet-5-5",
-		"claude-sonnet-5-6", "claude-haiku-5-5",
+		"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-opus-5-6",
+		"claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5",
 	} {
 		if strings.HasPrefix(modelName, prefix) {
 			return true
@@ -1852,7 +1858,8 @@ func anthropicThinking(
 		if settings != nil && settings.Level == ai.ThinkingLevelDisabled &&
 			(configuredEffort == EffortXHigh || configuredEffort == EffortMax) &&
 			(strings.HasPrefix(modelName, "claude-haiku-5-5") ||
-				strings.HasPrefix(modelName, "claude-opus-5") && !strings.HasPrefix(modelName, "claude-opus-5-5")) {
+				strings.HasPrefix(modelName, "claude-opus-5") && !strings.HasPrefix(modelName, "claude-opus-5-5") &&
+					!strings.HasPrefix(modelName, "claude-opus-5-6")) {
 			return nil, "", fmt.Errorf(
 				"anthropic: model %q does not support effort %q while thinking is disabled", modelName, configuredEffort,
 			)

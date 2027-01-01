@@ -220,6 +220,27 @@ func TestLegacyBedrockStructuredOutput(t *testing.T) {
 	}
 }
 
+func TestLegacyBedrockKeepsLargeIntegers(t *testing.T) {
+	var body []byte
+	model := anthropic.NewLegacyBedrockModel("anthropic.claude-sonnet-5-6", anthropic.LegacyBedrockConfig{
+		Client: &legacyBedrockClient{invoke: func(input *bedrockruntime.InvokeModelInput) (*bedrockruntime.InvokeModelOutput, error) {
+			body = input.Body
+			return &bedrockruntime.InvokeModelOutput{Body: []byte(`{"model":"model","content":[],"usage":{}}`)}, nil
+		}},
+	})
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{
+		ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "find", ToolCallID: "1", Args: []byte(`{"id":9007199254740993}`)},
+		}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.ToolReturnPart{ToolName: "find", ToolCallID: "1", Content: "found"}}},
+	}, ai.ModelRequestParams{AllowText: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `{"id":9007199254740993}`) {
+		t.Fatalf("the integer was rounded: %s", body)
+	}
+}
+
 func TestLegacyBedrockAWSClientHeaders(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("x-custom") != "present" || request.Header.Get("anthropic-beta") != "" {
