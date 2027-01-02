@@ -619,6 +619,76 @@ func TestRequestToolUseRoundTrip(t *testing.T) {
 	}
 }
 
+func TestReplayedToolCallWithoutArguments(t *testing.T) {
+	var body struct {
+		Messages []struct {
+			Content []struct {
+				Input json.RawMessage `json:"input"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{}}`))
+	})
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{
+		ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "now", ToolCallID: "null", Args: []byte(`null`)},
+			ai.ToolCallPart{ToolName: "now", ToolCallID: "empty"},
+		}},
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.ToolReturnPart{ToolName: "now", ToolCallID: "null", Content: "noon"},
+			ai.ToolReturnPart{ToolName: "now", ToolCallID: "empty", Content: "noon"},
+		}},
+	}, ai.ModelRequestParams{AllowText: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Messages[0].Content) != 2 {
+		t.Fatalf("replayed calls = %+v, want two", body.Messages[0].Content)
+	}
+	for i, block := range body.Messages[0].Content {
+		if string(block.Input) != "{}" {
+			t.Errorf("input of call %d = %q, want {}", i, block.Input)
+		}
+	}
+}
+
+func TestExtraBodyKeepsReplayedToolArguments(t *testing.T) {
+	const args = `{"big":12345678901234567890,"id":9007199254740993}`
+	var body struct {
+		Extra    string `json:"extra"`
+		Messages []struct {
+			Content []struct {
+				Input json.RawMessage `json:"input"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{}}`))
+	})
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{
+		ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "find", ToolCallID: "call", Args: []byte(args)},
+		}},
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.ToolReturnPart{ToolName: "find", ToolCallID: "call", Content: "found"},
+		}},
+	}, ai.ModelRequestParams{
+		AllowText: true,
+		Settings:  ai.ModelSettings{ExtraBody: map[string]any{"extra": "x"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(body.Messages[0].Content[0].Input); got != args || body.Extra != "x" {
+		t.Errorf("input = %s with extra %q, want %s with x", got, body.Extra, args)
+	}
+}
+
 func TestNativeDeferredToolRendering(t *testing.T) {
 	var gotBody map[string]any
 	var gotBeta string
@@ -687,12 +757,62 @@ func TestNativeDeferredToolRendering(t *testing.T) {
 	if reference["type"] != "tool_reference" || reference["tool_name"] != "first" {
 		t.Fatalf("unexpected search tool reference: %+v", reference)
 	}
-	loaderResult := wireMessages[3].(map[string]any)["content"].([]any)
-	addition := loaderResult[1].(map[string]any)
+	if loaderResult := wireMessages[3].(map[string]any); loaderResult["role"] != "user" ||
+		len(loaderResult["content"].([]any)) != 1 {
+		t.Fatalf("unexpected loader result: %+v", loaderResult)
+	}
+	additions := wireMessages[4].(map[string]any)
+	if additions["role"] != "system" || additions["clear_at"] != nil || len(additions["content"].([]any)) != 1 {
+		t.Fatalf("unexpected tool additions: %+v", additions)
+	}
+	addition := additions["content"].([]any)[0].(map[string]any)
 	toolReference := addition["tool"].(map[string]any)
 	if addition["type"] != "tool_addition" || toolReference["type"] != "tool_reference" ||
 		toolReference["name"] != "second" {
 		t.Fatalf("unexpected tool addition: %+v", addition)
+	}
+}
+
+func TestToolAdditionsBesideRequestScopedPrompt(t *testing.T) {
+	var body struct {
+		Messages json.RawMessage `json:"messages"`
+	}
+	var beta string
+	model := newNamedServer(t, "claude-sonnet-5-6", func(w http.ResponseWriter, r *http.Request) {
+		beta = r.Header.Get("anthropic-beta")
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{}}`))
+	})
+	added := ai.ToolDefinition{Name: "added", Schema: map[string]any{"type": "object"}, DeferLoading: true}
+	search := ai.ToolDefinition{
+		Name: ai.ToolSearchName, Schema: map[string]any{"type": "object"}, ToolKind: ai.ToolPartKindToolSearch,
+		ToolSearchStrategy: ai.ToolSearchStrategyCustom,
+	}
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.ToolCallPart{ToolName: "load", ToolCallID: "1", Args: []byte(`{}`)}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.ToolReturnPart{ToolName: "load", ToolCallID: "1", Content: "loaded"},
+			ai.ToolAvailabilityDeltaPart{ToolsAdded: []string{"added"}, ToolCallID: "1"},
+			ai.SystemPromptPart{Content: "remind", Scope: ai.SystemPromptScopeRequest},
+		}},
+	}, ai.ModelRequestParams{
+		Tools: []ai.ToolDefinition{search}, DeferredTools: []ai.ToolDefinition{added}, AllowText: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"role":"assistant","content":[{"type":"tool_use","id":"1","name":"load","input":{}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"1","content":"loaded"}]},` +
+		`{"role":"system","content":[{"type":"tool_addition","tool":{"type":"tool_reference","name":"added"}}]},` +
+		`{"role":"system","content":[{"type":"text","text":"remind"}],"clear_at":"next_user_message"}]`
+	if string(body.Messages) != want {
+		t.Errorf("messages:\n got %s\nwant %s", body.Messages, want)
+	}
+	for _, name := range []string{"mid-conversation-tool-changes-2026-07-01", "mid-conversation-system-clear-at-2026-08-21"} {
+		if !strings.Contains(beta, name) {
+			t.Errorf("anthropic-beta %q lacks %s", beta, name)
+		}
 	}
 }
 
@@ -805,6 +925,10 @@ func TestOutputToolChoice(t *testing.T) {
 		{name: "extended thinking", model: "claude", thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelEnabled}, want: "auto"},
 		{name: "Fable 5.1", model: "claude-fable-5-1", thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelEnabled}, want: "auto"},
 		{name: "Opus 5.5", model: "claude-opus-5-5", want: "auto"},
+		{name: "Opus 5.6", model: "claude-opus-5-6", want: "auto"},
+		{name: "Sonnet 5.6 on Bedrock", model: "us.anthropic.claude-sonnet-5-6", want: "auto"},
+		{name: "Sonnet 5.5", model: "claude-sonnet-5-5", want: "auto"},
+		{name: "Sonnet 5.6", model: "claude-sonnet-5-6", want: "auto"},
 		{name: "Fable 5.2", model: "claude-fable-5-2", want: "auto"},
 		{name: "Mythos 5.2", model: "claude-mythos-5-2", want: "auto"},
 	} {
@@ -2267,7 +2391,7 @@ func TestAnthropicContainerUploadsAndRecovery(t *testing.T) {
 }
 
 func TestAnthropicStaleThinkingRecoveryPersists(t *testing.T) {
-	for _, modelName := range []string{"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5"} {
+	for _, modelName := range []string{"claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"} {
 		t.Run(modelName, func(t *testing.T) {
 			calls := 0
 			var bodies []map[string]any

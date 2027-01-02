@@ -14,14 +14,18 @@ func marshalRequest(payload any, extra map[string]any) ([]byte, error) {
 	if extra == nil {
 		return body, nil
 	}
-	var fields map[string]any
+	var fields map[string]json.RawMessage
 	// Typed request payloads always encode as JSON objects.
 	_ = json.Unmarshal(body, &fields)
 	for name, value := range extra {
 		if _, exists := fields[name]; exists {
 			return nil, fmt.Errorf("extra body field %q conflicts with a typed request field", name)
 		}
-		fields[name] = value
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		fields[name] = raw
 	}
 	return json.Marshal(fields)
 }

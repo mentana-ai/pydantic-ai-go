@@ -197,17 +197,17 @@ func legacyBedrockBody(payload *messagesRequest, headers map[string]string) ([]b
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: marshal legacy Bedrock request: %w", err)
 	}
-	var fields map[string]any
+	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(body, &fields)
 	delete(fields, "model")
-	fields["anthropic_version"] = "bedrock-2023-05-31"
+	fields["anthropic_version"] = json.RawMessage(`"bedrock-2023-05-31"`)
 	requested := http.Header{}
 	for name, value := range headers {
 		requested.Set(name, value)
 	}
 	if _, set := fields["anthropic_beta"]; !set {
 		if betas := anthropicBetas(requested.Get("anthropic-beta"), payload); len(betas) > 0 {
-			fields["anthropic_beta"] = betas
+			fields["anthropic_beta"], _ = json.Marshal(betas)
 		}
 	}
 	encoded, _ := json.Marshal(fields)
